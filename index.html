@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>欧洲足球俱乐部攻度投票</title>
+<title>⚽ 欧洲足球俱乐部攻度投票</title>
 <style>
   :root { --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --text:#e8eaed; --muted:#9aa0aa; --accent:#4f8cff; }
   * { box-sizing: border-box; }
@@ -31,6 +31,9 @@
   .bar { height:6px; background:var(--accent); border-radius:3px; }
   .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
   .top { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+  textarea { width:100%; margin-top:6px; background:#0f1115; border:1px solid var(--line); color:var(--text); border-radius:8px; padding:8px 10px; resize:vertical; font-family:inherit; }
+  .comment-item { padding:8px 0; border-bottom:1px solid var(--line); font-size:14px; line-height:1.5; }
+  .comment-item:last-child { border-bottom:none; }
 </style>
 </head>
 <body>
@@ -51,6 +54,12 @@
         <button class="btn secondary" id="withdrawBtn">撤回我的票</button>
       </div>
     </div>
+
+    <div style="margin-top:12px;">
+      <div class="muted">你的评语（可选，所有人可见）</div>
+      <textarea id="voterComment" rows="2" placeholder="说点什么，比如：矮子也有做1权"></textarea>
+    </div>
+
     <div id="voteList" style="margin-top:12px;"></div>
   </div>
 
@@ -71,14 +80,18 @@
       <span class="muted" id="updatedAt"></span>
     </div>
     <div id="resultTable" style="margin-top:12px;"></div>
+    <div id="commentList" style="margin-top:16px;"></div>
   </div>
 </main>
 
 <script>
+// ================= 配置区（请确保这里的 KEY 是完整的）=================
 var SUPABASE_URL      = "https://wcdwdjidejvdyfaqakls.supabase.co";
-var SUPABASE_ANON_KEY = "wcdwdjidejvdyfaqakls";
+// ⚠️ 请把下面这串换成你 Supabase 控制台复制出来的完整 sb_publishable_ 密钥（末尾不能有空格）
+var SUPABASE_ANON_KEY = "sb_publishable_2WS5rXG2A6q8TGrNjJmikQ_ANR5zzkK";
+// ====================================================================
 
-// 通过 CDN 引入 supabase-js（无构建步骤）
+// 通过 CDN 引入 supabase-js
 (function loadSupabase(cb){
   var s = document.createElement('script');
   s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
@@ -89,7 +102,7 @@ var SUPABASE_ANON_KEY = "wcdwdjidejvdyfaqakls";
   init(client);
 });
 
-// 初始 23 家俱乐部（可在此增删）
+// 初始 23 家俱乐部
 var BUILTIN = [
   "阿森纳","阿贾克斯","AC米兰","本菲卡","巴塞罗那","巴黎圣日耳曼","拜仁慕尼黑","多特蒙德",
   "费耶诺德","皇家马德里","皇家贝蒂斯","国际米兰","科莫","利物浦","罗马","曼城","曼联",
@@ -98,21 +111,20 @@ var BUILTIN = [
 
 function init(client){
   var allNames = [];
-  var scores = {};          // 当前填写中的分数
-  var savedScores = {};     // 上次提交的分数（用于载入）
+  var scores = {};
+  var savedScores = {};
   var voterName = localStorage.getItem('voterName') || '';
 
   var $ = function(id){ return document.getElementById(id); };
   $('voterName').value = voterName;
 
-  // ---------- 加载候选列表（内置 + 自助） ----------
+  // ---------- 加载候选列表 ----------
   async function loadDestinations(){
     var builtin = BUILTIN.slice();
     var { data, error } = await client.from('destinations').select('name').order('created_at');
     if (error) { console.error(error); }
     var extra = (data || []).map(function(r){ return r.name; });
     allNames = builtin.concat(extra);
-    // 确保 scores 有默认值
     allNames.forEach(function(n){ if (scores[n] === undefined) scores[n] = 0; });
     renderVoteList();
   }
@@ -144,15 +156,18 @@ function init(client){
     if (!voterName) { alert('请先填名字'); return; }
     localStorage.setItem('voterName', voterName);
 
-    // 如果没载入过上次的票，先尝试拉取
-    var payload = { voter_name: voterName, scores: scores };
+    var payload = {
+      voter_name: voterName,
+      scores: scores,
+      comment: $('voterComment').value.trim()
+    };
     var { error } = await client.from('ballots').upsert(payload, { onConflict: 'voter_name' });
     if (error) { alert('提交失败：' + error.message); return; }
     alert('已提交/更新');
     loadResults();
   });
 
-  // ---------- 撤回（两段式确认） ----------
+  // ---------- 撤回 ----------
   $('withdrawBtn').addEventListener('click', async function(){
     voterName = $('voterName').value.trim();
     if (!voterName) { alert('请先填名字'); return; }
@@ -160,6 +175,7 @@ function init(client){
     if (!confirm('再确认一次：真的要撤回吗？')) return;
     var { error } = await client.from('ballots').delete().eq('voter_name', voterName);
     if (error) { alert('撤回失败：' + error.message); return; }
+    $('voterComment').value = '';
     alert('已撤回');
     loadResults();
   });
@@ -175,24 +191,30 @@ function init(client){
     await loadDestinations();
   });
 
-  // ---------- 载入我上次的票 ----------
+  // ---------- 载入我上次的票和评语 ----------
   async function loadMyBallot(){
     voterName = $('voterName').value.trim();
     if (!voterName) return;
-    var { data, error } = await client.from('ballots').select('scores').eq('voter_name', voterName).maybeSingle();
+    var { data, error } = await client.from('ballots')
+      .select('scores, comment')
+      .eq('voter_name', voterName)
+      .maybeSingle();
     if (error) { console.error(error); return; }
-    if (data && data.scores) {
-      savedScores = data.scores;
-      Object.keys(savedScores).forEach(function(k){ scores[k] = savedScores[k]; });
-      renderVoteList();
+    if (data) {
+      if (data.scores) {
+        savedScores = data.scores;
+        Object.keys(savedScores).forEach(function(k){ scores[k] = savedScores[k]; });
+        renderVoteList();
+      }
+      if (data.comment) $('voterComment').value = data.comment;
       $('voterName').dataset.loaded = '1';
     }
   }
   $('voterName').addEventListener('change', loadMyBallot);
 
-  // ---------- 实时结果 ----------
+  // ---------- 实时结果 + 评语 ----------
   async function loadResults(){
-    var { data, error } = await client.from('ballots').select('scores');
+    var { data, error } = await client.from('ballots').select('scores, voter_name, comment');
     if (error) { console.error(error); return; }
     var names = allNames.slice();
     var sum = {}, cnt = {};
@@ -217,6 +239,18 @@ function init(client){
     });
     html += '</tbody></table>';
     $('resultTable').innerHTML = html;
+
+    // 渲染评语列表
+    var comments = (data || []).filter(function(b){ return b.comment && b.comment.trim(); });
+    var cHtml = '';
+    if (comments.length) {
+      cHtml += '<b>💬 大家怎么说</b>';
+      comments.forEach(function(b){
+        cHtml += '<div class="comment-item"><b>' + b.voter_name + '</b>：' + b.comment + '</div>';
+      });
+    }
+    $('commentList').innerHTML = cHtml;
+
     $('updatedAt').textContent = '更新于 ' + new Date().toLocaleTimeString();
   }
 
