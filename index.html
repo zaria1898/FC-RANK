@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>⚽ 欧洲足球俱乐部攻度投票</title>
+<title>欧洲足球俱乐部攻度投票</title>
 <style>
   :root { --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --text:#e8eaed; --muted:#9aa0aa; --accent:#4f8cff; }
   * { box-sizing: border-box; }
@@ -15,15 +15,15 @@
   .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
   .row { display:flex; align-items:center; gap:12px; padding:8px 0; border-bottom:1px solid var(--line); }
   .row:last-child { border-bottom:none; }
-  .name { flex:1; min-width:0; }
-  .name b { display:block; font-size:15px; }
-  .name small { color:var(--muted); font-size:12px; }
+  .name { flex:1; min-width:0; display:flex; justify-content:space-between; align-items:center; }
+  .name b { font-size:15px; }
+  .untouched-tag { font-size:12px; color:var(--muted); }
   input[type=range] { width: 180px; accent-color: var(--accent); }
   .score { width: 28px; text-align:center; font-variant-numeric: tabular-nums; color:var(--accent); font-weight:600; }
+  .score.unset { color:var(--muted); font-weight:400; }
   .btn { background:var(--accent); color:#fff; border:none; border-radius:8px; padding:10px 16px; font-size:14px; cursor:pointer; }
   .btn.secondary { background:#2a2f3a; color:var(--text); }
   .btn:disabled { opacity:.5; cursor:not-allowed; }
-  .row input[type=text] { flex:1; background:#0f1115; border:1px solid var(--line); color:var(--text); border-radius:8px; padding:8px 10px; }
   .muted { color:var(--muted); font-size:13px; }
   table { width:100%; border-collapse:collapse; font-size:14px; }
   th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
@@ -39,14 +39,14 @@
 <body>
 <header>
   <h1>⚽ 欧洲足球俱乐部攻度投票</h1>
-  <div class="sub">给每家俱乐部的攻度打 0–8 分，按平均分排名</div>
+  <div class="sub">拖动滑块给攻度打 0–8 分；<b>没拖动的默认不计入投票</b>，按平均分排名</div>
 </header>
 
 <main>
   <div class="card" id="voteCard">
     <div class="top">
       <div>
-        <div class="muted">你的名字（用于改票/撤回，匿名，仅前端约束）</div>
+        <div class="muted">你的名字（用于改票/撤回，匿名）</div>
         <input id="voterName" type="text" placeholder="例如：萨村甜菜园" style="margin-top:6px; width:200px; background:#0f1115; border:1px solid var(--line); color:var(--text); border-radius:8px; padding:8px 10px;" />
       </div>
       <div class="actions">
@@ -85,13 +85,12 @@
 </main>
 
 <script>
-// ================= 配置区（请确保这里的 KEY 是完整的）=================
+// ================= 配置区 =================
 var SUPABASE_URL      = "https://wcdwdjidejvdyfaqakls.supabase.co";
-// ⚠️ 请把下面这串换成你 Supabase 控制台复制出来的完整 sb_publishable_ 密钥（末尾不能有空格）
+// ⚠️ 请替换为你完整的 Publishable key（sb_publishable_ 开头）
 var SUPABASE_ANON_KEY = "sb_publishable_2WS5rXG2A6q8TGrNjJmikQ_ANR5zzkK";
-// ====================================================================
+// ==========================================
 
-// 通过 CDN 引入 supabase-js
 (function loadSupabase(cb){
   var s = document.createElement('script');
   s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
@@ -102,7 +101,6 @@ var SUPABASE_ANON_KEY = "sb_publishable_2WS5rXG2A6q8TGrNjJmikQ_ANR5zzkK";
   init(client);
 });
 
-// 初始 23 家俱乐部
 var BUILTIN = [
   "阿森纳","阿贾克斯","AC米兰","本菲卡","巴塞罗那","巴黎圣日耳曼","拜仁慕尼黑","多特蒙德",
   "费耶诺德","皇家马德里","皇家贝蒂斯","国际米兰","科莫","利物浦","罗马","曼城","曼联",
@@ -111,8 +109,8 @@ var BUILTIN = [
 
 function init(client){
   var allNames = [];
-  var scores = {};
-  var savedScores = {};
+  var scores = {};      // 当前分数
+  var touched = {};     // 是否被拖动/评分过
   var voterName = localStorage.getItem('voterName') || '';
 
   var $ = function(id){ return document.getElementById(id); };
@@ -125,7 +123,10 @@ function init(client){
     if (error) { console.error(error); }
     var extra = (data || []).map(function(r){ return r.name; });
     allNames = builtin.concat(extra);
-    allNames.forEach(function(n){ if (scores[n] === undefined) scores[n] = 0; });
+    // 默认分数为 0，但不标记 touched
+    allNames.forEach(function(n){
+      if (scores[n] === undefined) scores[n] = 0;
+    });
     renderVoteList();
   }
 
@@ -134,18 +135,28 @@ function init(client){
     var box = $('voteList');
     box.innerHTML = '';
     allNames.forEach(function(name){
+      var isTouched = !!touched[name];
       var row = document.createElement('div');
       row.className = 'row';
       row.innerHTML =
-        '<div class="name"><b>' + name + '</b></div>' +
+        '<div class="name"><b>' + name + '</b>' +
+          '<span class="untouched-tag" id="tag-' + encodeURIComponent(name) + '">' + (isTouched ? '' : '未评分（不计入）') + '</span>' +
+        '</div>' +
         '<input type="range" min="0" max="8" step="1" value="' + scores[name] + '" />' +
-        '<div class="score">' + scores[name] + '</div>';
+        '<div class="score ' + (isTouched ? '' : 'unset') + '" id="score-' + encodeURIComponent(name) + '">' + (isTouched ? scores[name] : '-') + '</div>';
+
       var range = row.querySelector('input');
       var scoreEl = row.querySelector('.score');
+      var tagEl = row.querySelector('.untouched-tag');
+
       range.addEventListener('input', function(){
         scores[name] = parseInt(range.value, 10);
+        touched[name] = true;
         scoreEl.textContent = scores[name];
+        scoreEl.classList.remove('unset');
+        tagEl.textContent = '';
       });
+
       box.appendChild(row);
     });
   }
@@ -156,11 +167,23 @@ function init(client){
     if (!voterName) { alert('请先填名字'); return; }
     localStorage.setItem('voterName', voterName);
 
+    // 只提交 touched 的俱乐部
+    var filteredScores = {};
+    Object.keys(touched).forEach(function(n){
+      if (touched[n]) filteredScores[n] = scores[n];
+    });
+
+    if (Object.keys(filteredScores).length === 0) {
+      alert('你还没有给任何俱乐部打分，至少拖动一个滑块再提交。');
+      return;
+    }
+
     var payload = {
       voter_name: voterName,
-      scores: scores,
+      scores: filteredScores,
       comment: $('voterComment').value.trim()
     };
+
     var { error } = await client.from('ballots').upsert(payload, { onConflict: 'voter_name' });
     if (error) { alert('提交失败：' + error.message); return; }
     alert('已提交/更新');
@@ -176,6 +199,9 @@ function init(client){
     var { error } = await client.from('ballots').delete().eq('voter_name', voterName);
     if (error) { alert('撤回失败：' + error.message); return; }
     $('voterComment').value = '';
+    touched = {};
+    scores = {};
+    await loadDestinations();
     alert('已撤回');
     loadResults();
   });
@@ -202,8 +228,10 @@ function init(client){
     if (error) { console.error(error); return; }
     if (data) {
       if (data.scores) {
-        savedScores = data.scores;
-        Object.keys(savedScores).forEach(function(k){ scores[k] = savedScores[k]; });
+        Object.keys(data.scores).forEach(function(k){
+          scores[k] = Number(data.scores[k]) || 0;
+          touched[k] = true;  // 上次打过的算已评分
+        });
         renderVoteList();
       }
       if (data.comment) $('voterComment').value = data.comment;
@@ -219,6 +247,7 @@ function init(client){
     var names = allNames.slice();
     var sum = {}, cnt = {};
     names.forEach(function(n){ sum[n] = 0; cnt[n] = 0; });
+
     (data || []).forEach(function(b){
       Object.keys(b.scores || {}).forEach(function(k){
         if (sum[k] === undefined) { sum[k] = 0; cnt[k] = 0; names.push(k); }
@@ -226,6 +255,7 @@ function init(client){
         cnt[k] += 1;
       });
     });
+
     var rows = names.map(function(n){
       var avg = cnt[n] ? (sum[n] / cnt[n]) : 0;
       return { name: n, total: sum[n], count: cnt[n], avg: avg };
@@ -240,7 +270,6 @@ function init(client){
     html += '</tbody></table>';
     $('resultTable').innerHTML = html;
 
-    // 渲染评语列表
     var comments = (data || []).filter(function(b){ return b.comment && b.comment.trim(); });
     var cHtml = '';
     if (comments.length) {
